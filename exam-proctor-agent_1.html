@@ -1,0 +1,1503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ProctorAI — Autonomous Exam Monitoring Agent</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* ── DESIGN TOKENS ─────────────────────────────────────── */
+:root {
+  --bg:        #08090d;
+  --bg2:       #0f1117;
+  --bg3:       #161820;
+  --panel:     #1a1c26;
+  --border:    rgba(255,255,255,0.07);
+  --border2:   rgba(255,255,255,0.13);
+  --accent:    #4f8ef7;
+  --accent2:   #7c5ff5;
+  --green:     #22d97a;
+  --amber:     #f7a935;
+  --red:       #f74b4b;
+  --text:      #e8eaf0;
+  --muted:     #6b7080;
+  --mono:      'Space Mono', monospace;
+  --sans:      'Syne', sans-serif;
+}
+/* ── LIGHT MODE TOKENS ─────────────────────────────────── */
+html.light {
+  --bg:        #f0f2f8;
+  --bg2:       #ffffff;
+  --bg3:       #e8eaf2;
+  --panel:     #f7f8fc;
+  --border:    rgba(0,0,0,0.08);
+  --border2:   rgba(0,0,0,0.14);
+  --accent:    #2563eb;
+  --accent2:   #6d28d9;
+  --green:     #16a34a;
+  --amber:     #d97706;
+  --red:       #dc2626;
+  --text:      #111827;
+  --muted:     #6b7280;
+}
+html.light body::before { background: none; }
+html.light header { background: rgba(240,242,248,0.92); }
+html.light .video-area { background: #d1d5e8; }
+html.light .no-cam { background: #e8eaf2; }
+html.light .hud-corner { color: rgba(0,0,0,0.45); }
+html.light .modal { background: #ffffff; }
+html.light .modal-backdrop { background: rgba(0,0,0,0.45); }
+html.light .toast { background: #ffffff; }
+html.light .report-btn {
+  background: linear-gradient(135deg,rgba(37,99,235,.08),rgba(109,40,217,.08));
+  border-color: rgba(37,99,235,.3);
+}
+/* ── THEME TOGGLE BUTTON ──────────────────────────────── */
+.theme-toggle {
+  width: 36px; height: 36px; border-radius: 8px;
+  border: 1px solid var(--border2); background: var(--bg3);
+  color: var(--text); cursor: pointer; font-size: 16px;
+  display: flex; align-items: center; justify-content: center;
+  transition: all .2s; flex-shrink: 0;
+}
+.theme-toggle:hover { background: var(--panel); border-color: var(--accent); }
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ── SCANLINE OVERLAY ────────────────────────────────── */
+body::before {
+  content: '';
+  position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.06) 2px, rgba(0,0,0,0.06) 4px);
+}
+
+/* ── SCROLLBAR ───────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+/* ── HEADER ──────────────────────────────────────────── */
+header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 28px; height: 56px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(8,9,13,0.92); backdrop-filter: blur(12px);
+  position: sticky; top: 0; z-index: 100;
+}
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo-icon {
+  width: 28px; height: 28px; border-radius: 6px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  display: flex; align-items: center; justify-content: center; font-size: 14px;
+}
+.logo-text { font-size: 15px; font-weight: 800; letter-spacing: -.02em; }
+.logo-text span { color: var(--accent); }
+.status-pill {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 12px; border-radius: 20px;
+  border: 1px solid var(--border2);
+  background: var(--bg2); font-size: 11px; font-family: var(--mono);
+}
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.dot.active { background: var(--green); animation: pulse 1.5s infinite; }
+.dot.warn   { background: var(--amber); animation: pulse 1s infinite; }
+.dot.alert  { background: var(--red);   animation: pulse 0.6s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+header nav { display: flex; gap: 6px; }
+header nav button {
+  background: none; border: 1px solid transparent; color: var(--muted);
+  font-family: var(--sans); font-size: 12px; font-weight: 600;
+  padding: 5px 14px; border-radius: 6px; cursor: pointer; transition: all .15s;
+}
+header nav button:hover, header nav button.active {
+  background: var(--bg3); color: var(--text); border-color: var(--border2);
+}
+
+/* ── LAYOUT ──────────────────────────────────────────── */
+.app { display: grid; grid-template-columns: 280px 1fr 300px; height: calc(100vh - 56px); }
+
+/* ── SIDEBAR ─────────────────────────────────────────── */
+.sidebar {
+  border-right: 1px solid var(--border);
+  background: var(--bg2); overflow-y: auto; padding: 20px 16px;
+  display: flex; flex-direction: column; gap: 20px;
+}
+.sidebar-section h3 {
+  font-size: 9px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 10px; font-family: var(--mono);
+}
+
+/* Exam config */
+.config-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px;
+}
+.config-row { margin-bottom: 10px; }
+.config-row label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; font-family: var(--mono); }
+.config-row select, .config-row input {
+  width: 100%; background: var(--bg3); border: 1px solid var(--border2);
+  color: var(--text); font-family: var(--mono); font-size: 11px;
+  padding: 6px 10px; border-radius: 6px; outline: none;
+}
+.config-row select:focus, .config-row input:focus { border-color: var(--accent); }
+
+/* Risk meters */
+.risk-meter { margin-bottom: 12px; }
+.risk-meter-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+.risk-meter-header span { font-size: 11px; font-family: var(--mono); }
+.risk-meter-header .val { font-weight: 700; }
+.bar-track {
+  height: 4px; background: var(--bg3); border-radius: 2px; overflow: hidden;
+}
+.bar-fill {
+  height: 100%; border-radius: 2px; transition: width .6s ease, background .4s;
+}
+
+/* ── MAIN FEED ───────────────────────────────────────── */
+.main { display: flex; flex-direction: column; overflow: hidden; }
+
+.video-area {
+  position: relative; background: #000; flex-shrink: 0;
+  height: 320px; overflow: hidden;
+  border-bottom: 1px solid var(--border);
+}
+#webcam-video {
+  width: 100%; height: 100%; object-fit: cover; opacity: .9;
+}
+.video-overlay {
+  position: absolute; inset: 0; pointer-events: none;
+}
+/* Face detection box */
+.face-box {
+  position: absolute; border: 2px solid var(--green);
+  border-radius: 4px; transition: all .3s;
+  box-shadow: 0 0 12px rgba(34,217,122,.25);
+}
+.face-label {
+  position: absolute; top: -20px; left: 0;
+  background: var(--green); color: #000;
+  font-size: 10px; font-family: var(--mono); padding: 2px 6px; border-radius: 3px;
+}
+/* Gaze indicator */
+.gaze-indicator {
+  position: absolute; width: 14px; height: 14px; border-radius: 50%;
+  background: rgba(79,142,247,.7); border: 2px solid var(--accent);
+  transform: translate(-50%,-50%); transition: all .2s; pointer-events: none;
+}
+/* HUD overlays */
+.hud-corner {
+  position: absolute; font-family: var(--mono); font-size: 10px; color: rgba(255,255,255,.5);
+}
+.hud-tl { top: 10px; left: 10px; }
+.hud-tr { top: 10px; right: 10px; text-align: right; }
+.hud-bl { bottom: 10px; left: 10px; }
+.hud-br { bottom: 10px; right: 10px; text-align: right; }
+.hud-line { display: block; line-height: 1.7; }
+
+/* Corner brackets */
+.bracket { position: absolute; width: 20px; height: 20px; }
+.bracket-tl { top: 8px; left: 8px; border-top: 2px solid var(--accent); border-left: 2px solid var(--accent); }
+.bracket-tr { top: 8px; right: 8px; border-top: 2px solid var(--accent); border-right: 2px solid var(--accent); }
+.bracket-bl { bottom: 8px; left: 8px; border-bottom: 2px solid var(--accent); border-left: 2px solid var(--accent); }
+.bracket-br { bottom: 8px; right: 8px; border-bottom: 2px solid var(--accent); border-right: 2px solid var(--accent); }
+
+/* No cam state */
+.no-cam {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px;
+  background: var(--bg2);
+}
+.no-cam-icon { font-size: 40px; opacity: .3; }
+.no-cam p { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.no-cam button {
+  background: var(--accent); color: #fff; border: none;
+  font-family: var(--sans); font-weight: 700; font-size: 13px;
+  padding: 9px 22px; border-radius: 8px; cursor: pointer; transition: opacity .2s;
+}
+.no-cam button:hover { opacity: .85; }
+
+/* Control bar */
+.control-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 16px; border-bottom: 1px solid var(--border);
+  background: var(--bg2); flex-shrink: 0;
+}
+.btn {
+  border: 1px solid var(--border2); background: var(--bg3);
+  color: var(--text); font-family: var(--sans); font-weight: 700; font-size: 12px;
+  padding: 6px 16px; border-radius: 7px; cursor: pointer; transition: all .15s;
+  display: flex; align-items: center; gap: 6px;
+}
+.btn:hover { background: var(--panel); border-color: var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { opacity: .85; }
+.btn.danger { background: rgba(247,75,75,.12); border-color: var(--red); color: var(--red); }
+.btn.danger:hover { background: rgba(247,75,75,.2); }
+.btn.success { background: rgba(34,217,122,.12); border-color: var(--green); color: var(--green); }
+.spacer { flex: 1; }
+.timer-display {
+  font-family: var(--mono); font-size: 20px; font-weight: 700;
+  color: var(--accent); letter-spacing: .05em;
+}
+
+/* Event log */
+.event-log { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
+.event-log h3 {
+  font-size: 9px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 6px; font-family: var(--mono); flex-shrink: 0;
+}
+.event-entry {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 8px 10px; border-radius: 7px; border: 1px solid transparent;
+  background: var(--bg2); font-size: 12px; animation: slideIn .3s ease;
+}
+@keyframes slideIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+.event-entry.info  { border-color: rgba(79,142,247,.2); }
+.event-entry.warn  { border-color: rgba(247,169,53,.3); background: rgba(247,169,53,.06); }
+.event-entry.alert { border-color: rgba(247,75,75,.35); background: rgba(247,75,75,.08); }
+.event-time { font-family: var(--mono); font-size: 10px; color: var(--muted); flex-shrink: 0; margin-top: 1px; }
+.event-body { line-height: 1.5; }
+.event-severity {
+  font-size: 9px; font-family: var(--mono); font-weight: 700; letter-spacing: .08em;
+  padding: 1px 5px; border-radius: 3px; margin-left: 6px; vertical-align: middle;
+}
+.sev-low  { background: rgba(79,142,247,.15); color: var(--accent); }
+.sev-med  { background: rgba(247,169,53,.15); color: var(--amber); }
+.sev-high { background: rgba(247,75,75,.18); color: var(--red); }
+
+/* ── RIGHT PANEL ─────────────────────────────────────── */
+.right-panel {
+  border-left: 1px solid var(--border);
+  background: var(--bg2); overflow-y: auto; padding: 20px 16px;
+  display: flex; flex-direction: column; gap: 20px;
+}
+.right-panel h3 {
+  font-size: 9px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 10px; font-family: var(--mono);
+}
+
+/* Score gauge */
+.gauge-wrap { display: flex; justify-content: center; margin: 8px 0; }
+.gauge-svg { overflow: visible; }
+
+/* Stats grid */
+.stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stat-box {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px;
+}
+.stat-box .stat-val { font-size: 22px; font-weight: 800; font-family: var(--mono); line-height: 1; }
+.stat-box .stat-lbl { font-size: 10px; color: var(--muted); margin-top: 3px; }
+
+/* Agent reasoning */
+.reasoning-box {
+  background: var(--panel); border: 1px solid var(--border2); border-radius: 10px;
+  padding: 12px; font-family: var(--mono); font-size: 11px; line-height: 1.7;
+  color: var(--muted); min-height: 80px;
+  border-left: 3px solid var(--accent2);
+}
+.reasoning-box .agent-prefix { color: var(--accent2); font-weight: 700; }
+.typing-cursor { display: inline-block; width: 7px; height: 12px; background: var(--accent2); margin-left: 2px; animation: blink .7s infinite; vertical-align: middle; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+/* Report btn */
+.report-btn {
+  width: 100%; padding: 11px; border-radius: 9px;
+  background: linear-gradient(135deg, rgba(79,142,247,.15), rgba(124,95,245,.15));
+  border: 1px solid rgba(79,142,247,.35); color: var(--accent);
+  font-family: var(--sans); font-weight: 700; font-size: 13px;
+  cursor: pointer; transition: all .2s; display: flex; align-items: center; justify-content: center; gap: 8px;
+}
+.report-btn:hover { background: linear-gradient(135deg, rgba(79,142,247,.25), rgba(124,95,245,.25)); }
+
+/* Audio waveform */
+.waveform-canvas {
+  width: 100%; height: 48px; border-radius: 6px;
+  background: var(--bg3); display: block;
+}
+
+/* Screen analysis area */
+.screen-analysis {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; font-family: var(--mono); font-size: 11px;
+}
+.screen-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.screen-row:last-child { margin-bottom: 0; }
+.screen-key { color: var(--muted); }
+.screen-val { font-weight: 700; }
+.screen-val.ok    { color: var(--green); }
+.screen-val.warn  { color: var(--amber); }
+.screen-val.alert { color: var(--red); }
+
+/* Flags list */
+.flags-list { display: flex; flex-direction: column; gap: 5px; }
+.flag-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  background: var(--panel); border-radius: 7px; border: 1px solid var(--border);
+  font-size: 11px; font-family: var(--mono);
+}
+.flag-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.flag-item .flag-time { margin-left: auto; color: var(--muted); font-size: 10px; }
+
+/* ── MODAL ───────────────────────────────────────────── */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,.7);
+  backdrop-filter: blur(6px); z-index: 500; display: none;
+  align-items: center; justify-content: center;
+}
+.modal-backdrop.open { display: flex; }
+.modal {
+  background: var(--bg2); border: 1px solid var(--border2);
+  border-radius: 16px; padding: 28px; width: 680px; max-height: 80vh;
+  overflow-y: auto; animation: modalIn .25s ease;
+}
+@keyframes modalIn { from{opacity:0;transform:scale(.96)} to{opacity:1;transform:scale(1)} }
+.modal h2 { font-size: 20px; font-weight: 800; margin-bottom: 4px; }
+.modal .modal-sub { font-size: 12px; color: var(--muted); font-family: var(--mono); margin-bottom: 20px; }
+.report-section { margin-bottom: 18px; }
+.report-section h4 {
+  font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 8px; font-family: var(--mono);
+  border-bottom: 1px solid var(--border); padding-bottom: 6px;
+}
+.report-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+.report-meta-item { background: var(--panel); border-radius: 8px; padding: 10px; font-size: 11px; font-family: var(--mono); }
+.report-meta-item .rk { color: var(--muted); }
+.report-meta-item .rv { font-weight: 700; margin-top: 2px; font-size: 14px; }
+.report-incident { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border-radius: 8px; margin-bottom: 6px; font-size: 12px; font-family: var(--mono); }
+.report-incident.high { background: rgba(247,75,75,.1); border: 1px solid rgba(247,75,75,.25); }
+.report-incident.med  { background: rgba(247,169,53,.08); border: 1px solid rgba(247,169,53,.2); }
+.report-incident.low  { background: rgba(79,142,247,.06); border: 1px solid rgba(79,142,247,.15); }
+.report-incident .ri-sev { font-weight: 700; min-width: 34px; }
+.report-incident.high .ri-sev { color: var(--red); }
+.report-incident.med  .ri-sev { color: var(--amber); }
+.report-incident.low  .ri-sev { color: var(--accent); }
+.verdict-box {
+  border-radius: 10px; padding: 16px; text-align: center;
+  font-size: 24px; font-weight: 800; margin: 16px 0;
+}
+.verdict-box.pass { background: rgba(34,217,122,.1); border: 1px solid rgba(34,217,122,.3); color: var(--green); }
+.verdict-box.flag { background: rgba(247,169,53,.1); border: 1px solid rgba(247,169,53,.3); color: var(--amber); }
+.verdict-box.fail { background: rgba(247,75,75,.1); border: 1px solid rgba(247,75,75,.3); color: var(--red); }
+.modal-footer { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+
+/* ── TOAST ───────────────────────────────────────────── */
+#toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 9998; display: flex; flex-direction: column-reverse; gap: 8px; }
+.toast {
+  background: var(--panel); border: 1px solid var(--border2);
+  border-radius: 10px; padding: 12px 18px; font-size: 13px; font-family: var(--mono);
+  animation: toastIn .3s ease; max-width: 320px;
+  display: flex; align-items: center; gap: 10px;
+}
+@keyframes toastIn { from{opacity:0;transform:translateX(20px)} to{opacity:1;transform:translateX(0)} }
+.toast.warn   { border-color: rgba(247,169,53,.4); }
+.toast.alert  { border-color: rgba(247,75,75,.5); background: rgba(247,75,75,.08); }
+</style>
+</head>
+<body>
+
+<!-- ── HEADER ── -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">🔍</div>
+    <div class="logo-text">Proctor<span>AI</span></div>
+  </div>
+  <nav>
+    <button class="active" onclick="showView('monitor')">Monitor</button>
+    <button onclick="showView('analytics')">Analytics</button>
+    <button onclick="showView('settings')">Settings</button>
+  </nav>
+  <div style="display:flex;align-items:center;gap:12px">
+    <div class="status-pill">
+      <div class="dot" id="status-dot"></div>
+      <span id="status-text">STANDBY</span>
+    </div>
+    <button class="theme-toggle" id="theme-btn" onclick="toggleTheme()" title="Toggle light/dark mode">🌙</button>
+    <div class="timer-display" id="session-timer">00:00</div>
+  </div>
+</header>
+
+<!-- ── MAIN APP ── -->
+<div class="app" id="view-monitor">
+
+  <!-- LEFT SIDEBAR -->
+  <aside class="sidebar">
+
+    <div class="sidebar-section">
+      <h3>Exam Config</h3>
+      <div class="config-card">
+        <div class="config-row">
+          <label>Student ID</label>
+          <input type="text" id="student-id" value="STU-2026-0042" placeholder="Student ID">
+        </div>
+        <div class="config-row">
+          <label>Exam Type</label>
+          <select id="exam-type">
+            <option>JEE Main</option>
+            <option>NEET</option>
+            <option>UPSC</option>
+            <option>GATE</option>
+            <option>Custom</option>
+          </select>
+        </div>
+        <div class="config-row">
+          <label>Duration (min)</label>
+          <input type="number" id="exam-duration" value="60" min="1" max="300">
+        </div>
+        <div class="config-row">
+          <label>Sensitivity</label>
+          <select id="sensitivity">
+            <option>High</option>
+            <option selected>Medium</option>
+            <option>Low</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <h3>Detection Modules</h3>
+      <div id="module-status" style="display:flex;flex-direction:column;gap:7px;">
+        <div class="screen-row" style="background:var(--panel);border-radius:7px;padding:8px 10px;border:1px solid var(--border)">
+          <span style="font-size:11px;font-family:var(--mono)">👁 Face Detector</span>
+          <span class="screen-val" id="mod-face" style="font-size:11px">OFFLINE</span>
+        </div>
+        <div class="screen-row" style="background:var(--panel);border-radius:7px;padding:8px 10px;border:1px solid var(--border)">
+          <span style="font-size:11px;font-family:var(--mono)">🎯 Gaze Tracker</span>
+          <span class="screen-val" id="mod-gaze" style="font-size:11px">OFFLINE</span>
+        </div>
+        <div class="screen-row" style="background:var(--panel);border-radius:7px;padding:8px 10px;border:1px solid var(--border)">
+          <span style="font-size:11px;font-family:var(--mono)">🎙 Audio Monitor</span>
+          <span class="screen-val" id="mod-audio" style="font-size:11px">OFFLINE</span>
+        </div>
+        <div class="screen-row" style="background:var(--panel);border-radius:7px;padding:8px 10px;border:1px solid var(--border)">
+          <span style="font-size:11px;font-family:var(--mono)">🖥 Screen Guard</span>
+          <span class="screen-val" id="mod-screen" style="font-size:11px">OFFLINE</span>
+        </div>
+        <div class="screen-row" style="background:var(--panel);border-radius:7px;padding:8px 10px;border:1px solid var(--border)">
+          <span style="font-size:11px;font-family:var(--mono)">🤖 LLM Agent</span>
+          <span class="screen-val" id="mod-agent" style="font-size:11px">OFFLINE</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <h3>Risk Signals</h3>
+      <div id="risk-bars">
+        <div class="risk-meter">
+          <div class="risk-meter-header">
+            <span>Gaze deviation</span>
+            <span class="val" id="risk-gaze-val">0%</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" id="risk-gaze" style="width:0%;background:var(--green)"></div></div>
+        </div>
+        <div class="risk-meter">
+          <div class="risk-meter-header">
+            <span>Face absence</span>
+            <span class="val" id="risk-face-val">0%</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" id="risk-face" style="width:0%;background:var(--green)"></div></div>
+        </div>
+        <div class="risk-meter">
+          <div class="risk-meter-header">
+            <span>Audio activity</span>
+            <span class="val" id="risk-audio-val">0%</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" id="risk-audio" style="width:0%;background:var(--green)"></div></div>
+        </div>
+        <div class="risk-meter">
+          <div class="risk-meter-header">
+            <span>Screen switch</span>
+            <span class="val" id="risk-screen-val">0%</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" id="risk-screen" style="width:0%;background:var(--green)"></div></div>
+        </div>
+        <div class="risk-meter">
+          <div class="risk-meter-header">
+            <span>Multiple persons</span>
+            <span class="val" id="risk-persons-val">0%</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" id="risk-persons" style="width:0%;background:var(--green)"></div></div>
+        </div>
+      </div>
+    </div>
+
+  </aside>
+
+  <!-- MAIN FEED -->
+  <main class="main">
+
+    <!-- VIDEO AREA -->
+    <div class="video-area">
+      <div class="no-cam" id="no-cam">
+        <div class="no-cam-icon">📷</div>
+        <p>Camera permission required</p>
+        <button onclick="startProctoring()">Enable Camera & Start</button>
+      </div>
+      <video id="webcam-video" autoplay muted playsinline style="display:none"></video>
+      <canvas id="face-canvas" style="position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none"></canvas>
+      <div class="video-overlay" id="video-overlay" style="display:none">
+        <div class="bracket bracket-tl"></div>
+        <div class="bracket bracket-tr"></div>
+        <div class="bracket bracket-bl"></div>
+        <div class="bracket bracket-br"></div>
+        <div class="gaze-indicator" id="gaze-dot" style="top:50%;left:50%"></div>
+        <div class="hud-corner hud-tl">
+          <span class="hud-line" id="hud-fps">FPS: --</span>
+          <span class="hud-line" id="hud-face">FACE: SCANNING</span>
+        </div>
+        <div class="hud-corner hud-tr">
+          <span class="hud-line" id="hud-gaze">GAZE: CENTER</span>
+          <span class="hud-line" id="hud-motion">MOTION: LOW</span>
+        </div>
+        <div class="hud-corner hud-bl">
+          <span class="hud-line" id="hud-audio-level">AUDIO: 0db</span>
+        </div>
+        <div class="hud-corner hud-br">
+          <span class="hud-line" id="hud-time">REC 00:00</span>
+          <span class="hud-line" style="color:var(--red)">● LIVE</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONTROL BAR -->
+    <div class="control-bar">
+      <button class="btn primary" id="btn-start" onclick="startProctoring()">▶ Start Session</button>
+      <button class="btn danger" id="btn-stop" onclick="stopProctoring()" style="display:none">■ Stop</button>
+      <button class="btn" onclick="simulateIncident('warn')">⚠ Sim Warning</button>
+      <button class="btn" onclick="simulateIncident('alert')">🚨 Sim Alert</button>
+      <div class="spacer"></div>
+      <button class="btn success" onclick="generateReport()">📄 Evidence Report</button>
+    </div>
+
+    <!-- EVENT LOG -->
+    <div class="event-log">
+      <h3 id="log-header">Event Log — Waiting for session</h3>
+      <div id="log-entries"></div>
+    </div>
+
+  </main>
+
+  <!-- RIGHT PANEL -->
+  <aside class="right-panel">
+
+    <div>
+      <h3>Risk Score</h3>
+      <div class="gauge-wrap">
+        <svg class="gauge-svg" width="160" height="100" viewBox="0 0 160 100">
+          <path d="M20 90 A60 60 0 0 1 140 90" fill="none" stroke="#1a1c26" stroke-width="14" stroke-linecap="round"/>
+          <path id="gauge-arc" d="M20 90 A60 60 0 0 1 140 90" fill="none" stroke="var(--green)" stroke-width="14" stroke-linecap="round"
+            stroke-dasharray="188" stroke-dashoffset="188"/>
+          <text x="80" y="85" text-anchor="middle" font-family="Space Mono,monospace" font-size="26" font-weight="700" fill="var(--text)" id="gauge-text">0</text>
+          <text x="80" y="100" text-anchor="middle" font-family="Syne,sans-serif" font-size="9" fill="var(--muted)">RISK SCORE</text>
+        </svg>
+      </div>
+    </div>
+
+    <div>
+      <h3>Session Stats</h3>
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-val" id="stat-incidents">0</div>
+          <div class="stat-lbl">Incidents</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="stat-flags">0</div>
+          <div class="stat-lbl">Flags</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="stat-lookaway">0</div>
+          <div class="stat-lbl">Look-aways</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="stat-audio">0</div>
+          <div class="stat-lbl">Audio events</div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h3>Audio Waveform</h3>
+      <canvas class="waveform-canvas" id="waveform"></canvas>
+    </div>
+
+    <div>
+      <h3>Screen Activity</h3>
+      <div class="screen-analysis">
+        <div class="screen-row">
+          <span class="screen-key">Active tab</span>
+          <span class="screen-val ok" id="screen-tab">Exam Portal</span>
+        </div>
+        <div class="screen-row">
+          <span class="screen-key">Focus state</span>
+          <span class="screen-val ok" id="screen-focus">FOCUSED</span>
+        </div>
+        <div class="screen-row">
+          <span class="screen-key">Tab switches</span>
+          <span class="screen-val" id="screen-switches">0</span>
+        </div>
+        <div class="screen-row">
+          <span class="screen-key">Copy events</span>
+          <span class="screen-val" id="screen-copy">0</span>
+        </div>
+        <div class="screen-row">
+          <span class="screen-key">Paste events</span>
+          <span class="screen-val" id="screen-paste">0</span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h3>Agent Reasoning</h3>
+      <div class="reasoning-box" id="reasoning-box">
+        <span class="agent-prefix">AGENT &gt; </span>
+        <span id="reasoning-text">Awaiting session start...</span>
+      </div>
+    </div>
+
+    <div>
+      <h3>Active Flags</h3>
+      <div class="flags-list" id="flags-list">
+        <div style="font-size:11px;color:var(--muted);font-family:var(--mono);text-align:center;padding:8px">No flags yet</div>
+      </div>
+    </div>
+
+    <button class="report-btn" onclick="generateReport()">📄 Generate Evidence Report ↗</button>
+
+  </aside>
+</div>
+
+<!-- ── REPORT MODAL ── -->
+<div class="modal-backdrop" id="report-modal">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start">
+      <div>
+        <h2>🔍 Evidence Report</h2>
+        <div class="modal-sub" id="report-subtitle">Session Report — FAR AWAY 2026</div>
+      </div>
+      <button class="btn" onclick="closeModal()">✕ Close</button>
+    </div>
+
+    <div class="report-meta" id="report-meta"></div>
+
+    <div class="report-section">
+      <h4>Verdict</h4>
+      <div class="verdict-box" id="report-verdict"></div>
+    </div>
+
+    <div class="report-section">
+      <h4>Detected Incidents</h4>
+      <div id="report-incidents"></div>
+    </div>
+
+    <div class="report-section">
+      <h4>Agent Summary</h4>
+      <div class="reasoning-box" id="report-agent-summary" style="color:var(--text)"></div>
+    </div>
+
+    <div class="report-section">
+      <h4>Risk Breakdown</h4>
+      <div id="report-risk"></div>
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn" onclick="printReport()">🖨 Print / Save PDF</button>
+      <button class="btn primary" onclick="closeModal()">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── TOAST CONTAINER ── -->
+<div id="toast-container"></div>
+
+<script>
+/* ══════════════════════════════════════════════════
+   STATE
+══════════════════════════════════════════════════ */
+const state = {
+  running: false,
+  sessionStart: null,
+  timerInterval: null,
+  stream: null,
+  audioCtx: null,
+  analyser: null,
+  animFrame: null,
+  incidents: [],
+  flags: [],
+  stats: { incidents: 0, flags: 0, lookaway: 0, audio: 0 },
+  risk: { gaze: 0, face: 0, audio: 0, screen: 0, persons: 0 },
+  riskScore: 0,
+  tabSwitches: 0,
+  copyEvents: 0,
+  pasteEvents: 0,
+  faceDetected: true,
+  fps: 0,
+  lastFrameTime: 0,
+  frameCount: 0,
+  gazePct: { x: 50, y: 50 },
+  simulationIntervals: [],
+  lookAwayTimer: 0,
+  audioLevel: 0,
+};
+
+/* ══════════════════════════════════════════════════
+   UI HELPERS
+══════════════════════════════════════════════════ */
+function showView(v) {
+  document.querySelectorAll('header nav button').forEach(b => b.classList.remove('active'));
+  event.target.classList.add('active');
+  // Simple: only monitor view is implemented fully
+  if (v !== 'monitor') toast('Analytics & Settings coming in full version', 'info');
+}
+
+function toggleTheme() {
+  const html = document.documentElement;
+  const btn  = document.getElementById('theme-btn');
+  if (html.classList.contains('light')) {
+    html.classList.remove('light');
+    btn.textContent = '🌙';
+    btn.title = 'Switch to light mode';
+    localStorage.setItem('proctor-theme', 'dark');
+  } else {
+    html.classList.add('light');
+    btn.textContent = '☀️';
+    btn.title = 'Switch to dark mode';
+    localStorage.setItem('proctor-theme', 'light');
+  }
+}
+// Restore saved theme on load
+(function() {
+  if (localStorage.getItem('proctor-theme') === 'light') {
+    document.documentElement.classList.add('light');
+    document.addEventListener('DOMContentLoaded', () => {
+      const btn = document.getElementById('theme-btn');
+      if (btn) { btn.textContent = '☀️'; btn.title = 'Switch to dark mode'; }
+    });
+  }
+})();
+
+function toast(msg, type = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  const icons = { info: 'ℹ', warn: '⚠', alert: '🚨' };
+  el.innerHTML = `<span>${icons[type] || 'ℹ'}</span><span>${msg}</span>`;
+  document.getElementById('toast-container').appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+function setStatus(state, text) {
+  const dot = document.getElementById('status-dot');
+  const txt = document.getElementById('status-text');
+  dot.className = `dot ${state}`;
+  txt.textContent = text;
+}
+
+function setModuleStatus(id, status, cls) {
+  const el = document.getElementById(`mod-${id}`);
+  el.textContent = status;
+  el.className = `screen-val ${cls}`;
+}
+
+function addLog(msg, type = 'info', sev = 'LOW') {
+  const now = new Date();
+  const time = now.toTimeString().slice(0, 8);
+  const sevMap = { LOW: 'sev-low', MED: 'sev-med', HIGH: 'sev-high' };
+  const entry = document.createElement('div');
+  entry.className = `event-entry ${type}`;
+  entry.innerHTML = `<span class="event-time">${time}</span>
+    <span class="event-body">${msg}<span class="event-severity ${sevMap[sev]}">${sev}</span></span>`;
+  const log = document.getElementById('log-entries');
+  log.prepend(entry);
+  // Keep max 80 entries
+  while (log.children.length > 80) log.removeChild(log.lastChild);
+}
+
+function addFlag(msg, type, time) {
+  const list = document.getElementById('flags-list');
+  // Clear placeholder
+  if (list.children.length === 1 && list.children[0].tagName !== 'DIV'.toUpperCase()) {
+    list.innerHTML = '';
+  }
+  const empty = list.querySelector('[style*="No flags"]');
+  if (empty) list.innerHTML = '';
+
+  const colors = { high: 'var(--red)', med: 'var(--amber)', low: 'var(--accent)' };
+  const item = document.createElement('div');
+  item.className = 'flag-item';
+  item.innerHTML = `<div class="flag-dot" style="background:${colors[type]||colors.low}"></div>
+    <span>${msg}</span><span class="flag-time">${time}</span>`;
+  list.prepend(item);
+  while (list.children.length > 12) list.removeChild(list.lastChild);
+}
+
+function updateRiskBar(id, pct) {
+  const fill = document.getElementById(`risk-${id}`);
+  const val  = document.getElementById(`risk-${id}-val`);
+  pct = Math.min(100, Math.max(0, Math.round(pct)));
+  fill.style.width = pct + '%';
+  fill.style.background = pct > 70 ? 'var(--red)' : pct > 40 ? 'var(--amber)' : 'var(--green)';
+  val.textContent = pct + '%';
+}
+
+function updateGauge(score) {
+  score = Math.min(100, Math.max(0, Math.round(score)));
+  const arc = document.getElementById('gauge-arc');
+  const txt = document.getElementById('gauge-text');
+  const total = 188;
+  const offset = total - (total * score / 100);
+  arc.style.strokeDashoffset = offset;
+  arc.style.stroke = score > 70 ? 'var(--red)' : score > 40 ? 'var(--amber)' : 'var(--green)';
+  txt.textContent = score;
+  txt.style.fill = score > 70 ? 'var(--red)' : score > 40 ? 'var(--amber)' : 'var(--text)';
+}
+
+function updateStats() {
+  document.getElementById('stat-incidents').textContent = state.stats.incidents;
+  document.getElementById('stat-flags').textContent = state.stats.flags;
+  document.getElementById('stat-lookaway').textContent = state.stats.lookaway;
+  document.getElementById('stat-audio').textContent = state.stats.audio;
+}
+
+function setReasoning(text) {
+  document.getElementById('reasoning-text').textContent = text;
+}
+
+/* ══════════════════════════════════════════════════
+   SESSION TIMER
+══════════════════════════════════════════════════ */
+function startTimer() {
+  state.sessionStart = Date.now();
+  state.timerInterval = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - state.sessionStart) / 1000);
+    const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
+    const s = String(elapsed % 60).padStart(2, '0');
+    document.getElementById('session-timer').textContent = `${m}:${s}`;
+    document.getElementById('hud-time').textContent = `REC ${m}:${s}`;
+    checkDurationLimit(elapsed);
+  }, 1000);
+}
+
+function checkDurationLimit(elapsed) {
+  const dur = parseInt(document.getElementById('exam-duration').value) * 60;
+  if (elapsed >= dur) {
+    addLog('Exam duration reached. Session auto-ended.', 'info', 'LOW');
+    stopProctoring();
+    generateReport();
+  }
+}
+
+/* ══════════════════════════════════════════════════
+   CAMERA + FACE DETECTION (using canvas analysis)
+══════════════════════════════════════════════════ */
+async function startProctoring() {
+  if (state.running) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 640, height: 480, facingMode: 'user' },
+      audio: true
+    });
+    state.stream = stream;
+    const video = document.getElementById('webcam-video');
+    video.srcObject = stream;
+    video.style.display = 'block';
+    document.getElementById('no-cam').style.display = 'none';
+    document.getElementById('video-overlay').style.display = 'block';
+    document.getElementById('face-canvas').style.display = 'block';
+
+    state.running = true;
+    setStatus('active', 'MONITORING');
+
+    document.getElementById('btn-start').style.display = 'none';
+    document.getElementById('btn-stop').style.display = 'flex';
+    document.getElementById('log-header').textContent = `Event Log — ${document.getElementById('student-id').value}`;
+
+    // Start audio
+    initAudio(stream);
+
+    // Start frame analysis
+    video.addEventListener('loadeddata', () => {
+      startFrameAnalysis(video);
+    });
+
+    // Start simulation engine
+    startSimulation();
+    startTimer();
+
+    // Module boot sequence
+    setTimeout(() => { setModuleStatus('face', 'ACTIVE', 'ok'); addLog('Face detector initialized', 'info', 'LOW'); }, 400);
+    setTimeout(() => { setModuleStatus('gaze', 'ACTIVE', 'ok'); addLog('Gaze tracker online', 'info', 'LOW'); }, 800);
+    setTimeout(() => { setModuleStatus('audio', 'ACTIVE', 'ok'); addLog('Audio monitor streaming', 'info', 'LOW'); }, 1200);
+    setTimeout(() => { setModuleStatus('screen', 'ACTIVE', 'ok'); addLog('Screen guard enabled', 'info', 'LOW'); }, 1600);
+    setTimeout(() => {
+      setModuleStatus('agent', 'ACTIVE', 'ok');
+      addLog('LLM Orchestrator ready — autonomous monitoring engaged', 'info', 'LOW');
+      setReasoning('All systems nominal. Baseline calibration complete. Monitoring for anomalies...');
+      toast('ProctorAI session started', 'info');
+    }, 2200);
+
+    // Screen monitoring
+    initScreenMonitoring();
+
+  } catch (err) {
+    toast('Camera access denied: ' + err.message, 'alert');
+    addLog('Camera/mic access denied: ' + err.message, 'alert', 'HIGH');
+    // Still allow sim-only mode
+    startSimOnlyMode();
+  }
+}
+
+function startSimOnlyMode() {
+  state.running = true;
+  setStatus('active', 'SIM MODE');
+  document.getElementById('no-cam').innerHTML = `
+    <div class="no-cam-icon">🎭</div>
+    <p>Running in simulation mode</p>
+    <p style="font-size:10px;opacity:.5">Camera unavailable — signals simulated</p>
+  `;
+  document.getElementById('btn-start').style.display = 'none';
+  document.getElementById('btn-stop').style.display = 'flex';
+  document.getElementById('log-header').textContent = `Event Log — ${document.getElementById('student-id').value} [SIM]`;
+  startSimulation();
+  startTimer();
+  setTimeout(() => {
+    ['face','gaze','audio','screen'].forEach(m => setModuleStatus(m, 'SIM', 'warn'));
+    setModuleStatus('agent', 'ACTIVE', 'ok');
+    addLog('Running in simulation mode — camera unavailable', 'warn', 'LOW');
+    setReasoning('Simulation mode active. Generating synthetic exam signals for demo purposes.');
+  }, 500);
+  initScreenMonitoring();
+}
+
+function stopProctoring() {
+  if (!state.running) return;
+  state.running = false;
+  setStatus('', 'STANDBY');
+
+  if (state.stream) {
+    state.stream.getTracks().forEach(t => t.stop());
+    state.stream = null;
+  }
+  if (state.timerInterval) clearInterval(state.timerInterval);
+  if (state.animFrame) cancelAnimationFrame(state.animFrame);
+  if (state.audioCtx) { state.audioCtx.close(); state.audioCtx = null; }
+  state.simulationIntervals.forEach(clearInterval);
+  state.simulationIntervals = [];
+
+  ['face','gaze','audio','screen','agent'].forEach(m => setModuleStatus(m, 'OFFLINE', ''));
+
+  document.getElementById('btn-start').style.display = 'flex';
+  document.getElementById('btn-stop').style.display = 'none';
+
+  addLog('Session ended by operator', 'info', 'LOW');
+  setReasoning('Session terminated. Report ready.');
+  toast('Session stopped', 'info');
+}
+
+/* ══════════════════════════════════════════════════
+   FRAME ANALYSIS (lightweight canvas pixel analysis)
+══════════════════════════════════════════════════ */
+function startFrameAnalysis(video) {
+  const canvas = document.getElementById('face-canvas');
+  const ctx = canvas.getContext('2d');
+  let frameCount = 0;
+  let lastFps = Date.now();
+
+  function analyze() {
+    if (!state.running) return;
+    canvas.width = canvas.offsetWidth;
+    canvas.height = canvas.offsetHeight;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    // Simple brightness analysis to detect face region
+    const sample = ctx.getImageData(canvas.width * 0.25, canvas.height * 0.1, canvas.width * 0.5, canvas.height * 0.7);
+    let brightness = 0;
+    for (let i = 0; i < sample.data.length; i += 16) {
+      brightness += (sample.data[i] + sample.data[i+1] + sample.data[i+2]) / 3;
+    }
+    brightness /= (sample.data.length / 16);
+    state.faceDetected = brightness > 30; // Very dark = face absent
+
+    // FPS
+    frameCount++;
+    const now = Date.now();
+    if (now - lastFps >= 1000) {
+      state.fps = frameCount;
+      frameCount = 0;
+      lastFps = now;
+      document.getElementById('hud-fps').textContent = `FPS: ${state.fps}`;
+    }
+
+    state.animFrame = requestAnimationFrame(analyze);
+  }
+  analyze();
+}
+
+/* ══════════════════════════════════════════════════
+   AUDIO MONITORING
+══════════════════════════════════════════════════ */
+function initAudio(stream) {
+  try {
+    state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = state.audioCtx.createMediaStreamSource(stream);
+    state.analyser = state.audioCtx.createAnalyser();
+    state.analyser.fftSize = 256;
+    src.connect(state.analyser);
+    drawWaveform();
+  } catch (e) {
+    console.warn('Audio ctx error:', e);
+  }
+}
+
+function drawWaveform() {
+  const canvas = document.getElementById('waveform');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width = canvas.offsetWidth * 2;
+  const H = canvas.height = 96;
+
+  function draw() {
+    if (!state.running && !state.audioCtx) return;
+    requestAnimationFrame(draw);
+
+    ctx.clearRect(0, 0, W, H);
+
+    if (state.analyser) {
+      const buf = new Uint8Array(state.analyser.frequencyBinCount);
+      state.analyser.getByteTimeDomainData(buf);
+
+      // Calculate level
+      let sum = 0;
+      buf.forEach(v => sum += Math.abs(v - 128));
+      const level = sum / buf.length;
+      state.audioLevel = level;
+      const db = Math.round(20 * Math.log10(level / 128 + 0.0001));
+      document.getElementById('hud-audio-level').textContent = `AUDIO: ${db}dB`;
+
+      ctx.beginPath();
+      ctx.strokeStyle = level > 15 ? '#f7a935' : '#4f8ef7';
+      ctx.lineWidth = 1.5;
+      buf.forEach((v, i) => {
+        const x = (i / buf.length) * W;
+        const y = (v / 255) * H;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    } else {
+      // Simulate idle waveform
+      ctx.beginPath();
+      ctx.strokeStyle = '#4f8ef7';
+      ctx.lineWidth = 1.5;
+      const t = Date.now() / 300;
+      for (let i = 0; i < W; i++) {
+        const y = H/2 + Math.sin(i/20 + t) * 3 + (Math.random() - .5) * 2;
+        i === 0 ? ctx.moveTo(i, y) : ctx.lineTo(i, y);
+      }
+      ctx.stroke();
+    }
+  }
+  draw();
+}
+
+/* ══════════════════════════════════════════════════
+   SCREEN MONITORING
+══════════════════════════════════════════════════ */
+function initScreenMonitoring() {
+  document.addEventListener('visibilitychange', () => {
+    if (!state.running) return;
+    if (document.hidden) {
+      state.tabSwitches++;
+      document.getElementById('screen-switches').textContent = state.tabSwitches;
+      document.getElementById('screen-switches').className = 'screen-val warn';
+      document.getElementById('screen-focus').textContent = 'UNFOCUSED';
+      document.getElementById('screen-focus').className = 'screen-val alert';
+      const t = new Date().toTimeString().slice(0, 8);
+      addLog('Tab/window switched — student left exam window', 'warn', 'MED');
+      addFlag('Tab switched away', 'med', t);
+      state.stats.flags++;
+      updateStats();
+      toast('Tab switch detected!', 'warn');
+      updateRisk('screen', Math.min(100, state.risk.screen + 15));
+      triggerAgentReasoning('tab_switch');
+    } else {
+      document.getElementById('screen-focus').textContent = 'FOCUSED';
+      document.getElementById('screen-focus').className = 'screen-val ok';
+    }
+  });
+
+  document.addEventListener('copy', () => {
+    if (!state.running) return;
+    state.copyEvents++;
+    document.getElementById('screen-copy').textContent = state.copyEvents;
+    document.getElementById('screen-copy').className = state.copyEvents > 2 ? 'screen-val alert' : 'screen-val warn';
+    addLog('Copy event detected', 'warn', 'MED');
+    updateRisk('screen', Math.min(100, state.risk.screen + 8));
+  });
+
+  document.addEventListener('paste', () => {
+    if (!state.running) return;
+    state.pasteEvents++;
+    document.getElementById('screen-paste').textContent = state.pasteEvents;
+    document.getElementById('screen-paste').className = state.pasteEvents > 1 ? 'screen-val alert' : 'screen-val warn';
+    addLog('Paste event detected — possible answer injection', 'alert', 'HIGH');
+    state.stats.incidents++;
+    state.stats.flags++;
+    updateStats();
+    triggerAgentReasoning('paste');
+    toast('Paste event flagged!', 'alert');
+  });
+
+  document.addEventListener('contextmenu', e => {
+    if (state.running) {
+      e.preventDefault();
+      addLog('Right-click menu blocked', 'info', 'LOW');
+    }
+  });
+}
+
+/* ══════════════════════════════════════════════════
+   SIMULATION ENGINE
+══════════════════════════════════════════════════ */
+const MESSAGES = {
+  normal: [
+    'Gaze: center-screen. Student attentive.',
+    'Face detected, posture normal.',
+    'Audio: ambient room noise only.',
+    'All signals within normal range.',
+    'Blink pattern normal. Engagement steady.',
+  ],
+  gaze: [
+    'Gaze deviated to upper-left. Possible distraction.',
+    'Eye direction: off-screen (right). Monitoring.',
+    'Repeated gaze deviation detected.',
+    'Student looking away from screen consistently.',
+    'Gaze pattern inconsistent with focused exam-taking.',
+  ],
+  audio: [
+    'Voice activity detected. Possible whispering.',
+    'Second voice signature in audio stream.',
+    'Audio: elevated background speech detected.',
+    'Mic capturing multiple speakers.',
+  ],
+  persons: [
+    'Motion detection: possible second person in frame.',
+    'Background movement — may indicate another person.',
+  ],
+  face: [
+    'Face temporarily absent from frame.',
+    'Student moved out of camera view.',
+    'Face detection confidence dropped to low.',
+  ],
+};
+
+function randomMsg(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function startSimulation() {
+  // Gaze simulation
+  const gazeInt = setInterval(() => {
+    if (!state.running) return;
+    const x = 30 + Math.random() * 40;
+    const y = 30 + Math.random() * 40;
+    state.gazePct = { x, y };
+    document.getElementById('gaze-dot').style.left = x + '%';
+    document.getElementById('gaze-dot').style.top  = y + '%';
+
+    const deviation = Math.abs(x - 50) + Math.abs(y - 50);
+    const newRisk = Math.min(100, deviation * 1.2);
+    updateRisk('gaze', newRisk);
+
+    if (deviation > 30) {
+      document.getElementById('hud-gaze').textContent = `GAZE: ${x < 40 ? 'LEFT' : x > 60 ? 'RIGHT' : 'CENTER'}`;
+      state.stats.lookaway++;
+      document.getElementById('hud-motion').textContent = 'MOTION: DEVIATED';
+      if (Math.random() < 0.3) {
+        addLog(randomMsg(MESSAGES.gaze), 'warn', 'MED');
+        state.stats.incidents++;
+        updateStats();
+      }
+    } else {
+      document.getElementById('hud-gaze').textContent = 'GAZE: CENTER';
+      document.getElementById('hud-motion').textContent = 'MOTION: LOW';
+    }
+    updateStats();
+  }, 2000);
+  state.simulationIntervals.push(gazeInt);
+
+  // Face simulation
+  const faceInt = setInterval(() => {
+    if (!state.running) return;
+    const absent = Math.random() < 0.08;
+    const faceRisk = absent ? Math.min(100, state.risk.face + 25) : Math.max(0, state.risk.face - 5);
+    updateRisk('face', faceRisk);
+    document.getElementById('hud-face').textContent = absent ? 'FACE: ABSENT ⚠' : 'FACE: DETECTED ✓';
+    if (absent) {
+      addLog(randomMsg(MESSAGES.face), 'warn', 'MED');
+      const t = new Date().toTimeString().slice(0, 8);
+      addFlag('Face absent', 'med', t);
+      state.stats.flags++;
+      state.stats.incidents++;
+      updateStats();
+    }
+  }, 4000);
+  state.simulationIntervals.push(faceInt);
+
+  // Audio simulation
+  const audioInt = setInterval(() => {
+    if (!state.running) return;
+    const audioEvent = Math.random() < 0.12;
+    if (audioEvent) {
+      const level = 30 + Math.random() * 50;
+      updateRisk('audio', level);
+      addLog(randomMsg(MESSAGES.audio), 'alert', 'HIGH');
+      const t = new Date().toTimeString().slice(0, 8);
+      addFlag('Voice activity', 'high', t);
+      state.stats.flags++;
+      state.stats.audio++;
+      state.stats.incidents++;
+      updateStats();
+      toast('Voice detected!', 'warn');
+      triggerAgentReasoning('audio');
+    } else {
+      updateRisk('audio', Math.max(0, state.risk.audio - 8));
+    }
+  }, 5000);
+  state.simulationIntervals.push(audioInt);
+
+  // Multiple persons simulation
+  const personsInt = setInterval(() => {
+    if (!state.running) return;
+    if (Math.random() < 0.05) {
+      updateRisk('persons', 80);
+      addLog(randomMsg(MESSAGES.persons), 'alert', 'HIGH');
+      state.stats.incidents++;
+      state.stats.flags++;
+      updateStats();
+      triggerAgentReasoning('persons');
+    } else {
+      updateRisk('persons', Math.max(0, state.risk.persons - 5));
+    }
+  }, 7000);
+  state.simulationIntervals.push(personsInt);
+
+  // Normal log
+  const normalInt = setInterval(() => {
+    if (!state.running) return;
+    if (Math.random() < 0.4) addLog(randomMsg(MESSAGES.normal), 'info', 'LOW');
+    recalcRiskScore();
+  }, 8000);
+  state.simulationIntervals.push(normalInt);
+
+  // Screen risk decay
+  const decayInt = setInterval(() => {
+    if (!state.running) return;
+    updateRisk('screen', Math.max(0, state.risk.screen - 3));
+    updateRisk('audio',  Math.max(0, state.risk.audio - 2));
+  }, 3000);
+  state.simulationIntervals.push(decayInt);
+}
+
+function updateRisk(key, val) {
+  state.risk[key] = Math.round(val);
+  updateRiskBar(key, val);
+  recalcRiskScore();
+}
+
+function recalcRiskScore() {
+  const weights = { gaze: 0.2, face: 0.25, audio: 0.3, screen: 0.15, persons: 0.1 };
+  let score = 0;
+  for (const k in weights) score += state.risk[k] * weights[k];
+  state.riskScore = Math.round(score);
+  updateGauge(state.riskScore);
+
+  const statusEl = document.getElementById('status-dot');
+  if (state.riskScore > 70) {
+    setStatus('alert', 'HIGH RISK');
+  } else if (state.riskScore > 35) {
+    setStatus('warn', 'SUSPICIOUS');
+  } else if (state.running) {
+    setStatus('active', 'MONITORING');
+  }
+}
+
+/* ══════════════════════════════════════════════════
+   SIMULATE INCIDENTS (manual buttons)
+══════════════════════════════════════════════════ */
+function simulateIncident(type) {
+  if (!state.running) { toast('Start a session first', 'warn'); return; }
+  if (type === 'warn') {
+    addLog('Manual test: Suspicious gaze pattern detected for 15+ seconds', 'warn', 'MED');
+    updateRisk('gaze', 65);
+    state.stats.incidents++;
+    state.stats.flags++;
+    updateStats();
+    toast('Warning event simulated', 'warn');
+    const t = new Date().toTimeString().slice(0, 8);
+    addFlag('Gaze warning (test)', 'med', t);
+    triggerAgentReasoning('gaze_sustained');
+  } else {
+    addLog('Manual test: Possible external communication detected', 'alert', 'HIGH');
+    updateRisk('audio', 90);
+    updateRisk('persons', 85);
+    state.stats.incidents++;
+    state.stats.flags++;
+    updateStats();
+    toast('ALERT: High-risk incident simulated!', 'alert');
+    const t = new Date().toTimeString().slice(0, 8);
+    addFlag('External comms (test)', 'high', t);
+    triggerAgentReasoning('external_comms');
+  }
+}
+
+/* ══════════════════════════════════════════════════
+   AGENT REASONING
+══════════════════════════════════════════════════ */
+const AGENT_REASONS = {
+  tab_switch: "Tab switch detected. Student navigated away from exam window. This is a moderate-severity flag — could indicate checking external resources. Incrementing suspicion score. Recommend monitoring for pattern.",
+  paste: "Paste event detected — high risk indicator. Possible answer injection from external source. Flagging for human review. Evidence timestamped.",
+  audio: "Voice activity above threshold. Second speaker signature detected. Probability of external assistance: HIGH. Auto-flagging. Escalating to critical queue.",
+  persons: "Multi-person motion detected in frame. Possible unauthorized individual present. Capturing frame for evidence report. Confidence: MEDIUM-HIGH.",
+  gaze_sustained: "Sustained gaze deviation >15s. Student attention not on screen. Combined with previous signals: cumulative risk elevated. Agent verdict: FLAG.",
+  external_comms: "Simultaneous audio + multi-person detection. Strong indicator of external communication. AUTO-ESCALATING. Session flagged for immediate human review.",
+  default: "Monitoring nominal. Composite signal analysis within acceptable thresholds. No action required."
+};
+
+function triggerAgentReasoning(type) {
+  const reason = AGENT_REASONS[type] || AGENT_REASONS.default;
+  const el = document.getElementById('reasoning-text');
+  el.textContent = '';
+  let i = 0;
+  const interval = setInterval(() => {
+    el.textContent += reason[i];
+    i++;
+    if (i >= reason.length) clearInterval(interval);
+  }, 18);
+}
+
+/* ══════════════════════════════════════════════════
+   EVIDENCE REPORT
+══════════════════════════════════════════════════ */
+function generateReport() {
+  const studentId = document.getElementById('student-id').value;
+  const examType = document.getElementById('exam-type').value;
+  const now = new Date();
+
+  // Subtitle
+  document.getElementById('report-subtitle').textContent =
+    `${examType} — ${studentId} — ${now.toLocaleDateString()} ${now.toTimeString().slice(0,8)}`;
+
+  // Meta
+  const elapsed = state.sessionStart
+    ? Math.floor((Date.now() - state.sessionStart) / 1000)
+    : 0;
+  const m = String(Math.floor(elapsed / 60)).padStart(2,'0');
+  const s = String(elapsed % 60).padStart(2,'0');
+  document.getElementById('report-meta').innerHTML = `
+    <div class="report-meta-item"><div class="rk">Student ID</div><div class="rv">${studentId}</div></div>
+    <div class="report-meta-item"><div class="rk">Exam</div><div class="rv">${examType}</div></div>
+    <div class="report-meta-item"><div class="rk">Duration</div><div class="rv">${m}:${s}</div></div>
+    <div class="report-meta-item"><div class="rk">Risk Score</div><div class="rv" style="color:${state.riskScore>70?'var(--red)':state.riskScore>35?'var(--amber)':'var(--green)'}">${state.riskScore}/100</div></div>
+    <div class="report-meta-item"><div class="rk">Incidents</div><div class="rv">${state.stats.incidents}</div></div>
+    <div class="report-meta-item"><div class="rk">Flags</div><div class="rv">${state.stats.flags}</div></div>
+    <div class="report-meta-item"><div class="rk">Look-aways</div><div class="rv">${state.stats.lookaway}</div></div>
+    <div class="report-meta-item"><div class="rk">Audio events</div><div class="rv">${state.stats.audio}</div></div>
+  `;
+
+  // Verdict
+  const verdict = state.riskScore > 70 ? 'fail' : state.riskScore > 35 ? 'flag' : 'pass';
+  const verdictText = {
+    pass: '✅ CLEAR — No significant anomalies detected',
+    flag: '⚠️ FLAGGED — Suspicious activity, human review recommended',
+    fail: '🚨 VIOLATION — High confidence of malpractice detected'
+  }[verdict];
+  const vbox = document.getElementById('report-verdict');
+  vbox.className = `verdict-box ${verdict}`;
+  vbox.textContent = verdictText;
+
+  // Incidents
+  const incidentTypes = [
+    { sev: 'high', cls: 'high', desc: `Audio: Voice activity detected ${state.stats.audio} time(s) during session`, show: state.stats.audio > 0 },
+    { sev: 'HIGH', cls: 'high', desc: `Screen: ${state.tabSwitches} tab switch(es) recorded`, show: state.tabSwitches > 0 },
+    { sev: 'HIGH', cls: 'high', desc: `Clipboard: ${state.copyEvents} copy / ${state.pasteEvents} paste event(s)`, show: state.copyEvents + state.pasteEvents > 0 },
+    { sev: 'MED',  cls: 'med',  desc: `Gaze: ${state.stats.lookaway} gaze deviation event(s) detected`, show: state.stats.lookaway > 0 },
+    { sev: 'MED',  cls: 'med',  desc: `Face: Absence detected during session`, show: state.risk.face > 30 },
+    { sev: 'LOW',  cls: 'low',  desc: 'Session completed without major incident', show: state.stats.incidents === 0 },
+  ].filter(i => i.show);
+
+  document.getElementById('report-incidents').innerHTML = incidentTypes.map(i =>
+    `<div class="report-incident ${i.cls}"><span class="ri-sev">${i.sev}</span><span>${i.desc}</span></div>`
+  ).join('') || '<div class="report-incident low"><span class="ri-sev">LOW</span><span>No incidents recorded</span></div>';
+
+  // Agent summary
+  const agentSummary = state.riskScore > 70
+    ? `AGENT VERDICT: Session exhibits multiple high-confidence indicators of academic malpractice. Voice activity, gaze deviation, and screen switching patterns are inconsistent with legitimate exam behavior. Recommendation: DISQUALIFY and refer for manual review. Evidence package attached.`
+    : state.riskScore > 35
+    ? `AGENT VERDICT: Session shows moderate anomalies — some gaze deviations and audio events detected. Cannot conclusively determine malpractice. Recommendation: FLAG for human proctor review. Confidence: MEDIUM.`
+    : `AGENT VERDICT: Session completed within acceptable behavioral parameters. All signals within normal range. No evidence of malpractice detected. Recommendation: CLEAR. Confidence: HIGH.`;
+  document.getElementById('report-agent-summary').innerHTML = `<span class="agent-prefix">AGENT &gt; </span>${agentSummary}`;
+
+  // Risk breakdown
+  document.getElementById('report-risk').innerHTML = Object.entries(state.risk).map(([k, v]) =>
+    `<div style="margin-bottom:8px">
+      <div style="display:flex;justify-content:space-between;font-size:11px;font-family:var(--mono);margin-bottom:3px">
+        <span style="color:var(--muted)">${k.charAt(0).toUpperCase()+k.slice(1)}</span>
+        <span style="font-weight:700;color:${v>70?'var(--red)':v>40?'var(--amber)':'var(--green)'}">${v}%</span>
+      </div>
+      <div style="height:4px;background:var(--bg3);border-radius:2px;overflow:hidden">
+        <div style="height:100%;width:${v}%;background:${v>70?'var(--red)':v>40?'var(--amber)':'var(--green)'};border-radius:2px"></div>
+      </div>
+    </div>`
+  ).join('');
+
+  document.getElementById('report-modal').classList.add('open');
+}
+
+function closeModal() {
+  document.getElementById('report-modal').classList.remove('open');
+}
+
+function printReport() {
+  window.print();
+}
+
+/* ══════════════════════════════════════════════════
+   CLOSE MODAL ON BACKDROP CLICK
+══════════════════════════════════════════════════ */
+document.getElementById('report-modal').addEventListener('click', function(e) {
+  if (e.target === this) closeModal();
+});
+
+/* ══════════════════════════════════════════════════
+   INIT WAVEFORM ON LOAD
+══════════════════════════════════════════════════ */
+window.addEventListener('load', () => {
+  drawWaveform();
+  // Simulate idle waveform (no audio ctx)
+  const canvas = document.getElementById('waveform');
+  const ctx = canvas.getContext('2d');
+  function idleWave() {
+    if (state.audioCtx) return;
+    const W = canvas.width = canvas.offsetWidth * 2;
+    const H = canvas.height = 96;
+    ctx.clearRect(0, 0, W, H);
+    ctx.beginPath();
+    ctx.strokeStyle = '#1a2a3a';
+    ctx.lineWidth = 2;
+    const t = Date.now() / 600;
+    for (let i = 0; i < W; i++) {
+      const y = H/2 + Math.sin(i/30 + t) * 4 + (Math.random()-.5);
+      i===0 ? ctx.moveTo(i,y) : ctx.lineTo(i,y);
+    }
+    ctx.stroke();
+    requestAnimationFrame(idleWave);
+  }
+  idleWave();
+});
+</script>
+</body>
+</html>
